@@ -43,6 +43,27 @@ export function preview(text: string, f: Finding, all: Finding[]): { preview: st
   return { preview: masked, context };
 }
 
+/** preview() for every finding of one text, in the order given. Same output as calling preview() with all findings,
+ *  but each call sees only the findings that can touch its window, so a text with n findings costs about n log n, not n squared. */
+export function previews(text: string, findings: Finding[]): { preview: string; context: string }[] {
+  if (findings.length < 8) return findings.map(f => preview(text, f, findings));
+  // The same stable order that maskSpan sorts into. maxEnd[i] is the largest end in sorted[0..i], so it never falls.
+  const sorted = [...findings].sort((a, b) => a.start - b.start);
+  const maxEnd: number[] = [];
+  let max = -Infinity;
+  for (const f of sorted) maxEnd.push(max = Math.max(max, f.end));
+  const first = (after: (i: number) => boolean) => {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (after(mid)) hi = mid; else lo = mid + 1; }
+    return lo;
+  };
+  return findings.map(f => {
+    const from = Math.max(0, f.start - CONTEXT), to = Math.min(text.length, f.end + CONTEXT);
+    // Every finding with end > from and start < to is in this slice; preview() ignores the rest by itself.
+    return preview(text, f, sorted.slice(first(i => maxEnd[i]! > from), first(i => sorted[i]!.start >= to))); // SAFETY: first() probes indexes below sorted.length only
+  });
+}
+
 /** Whole text with every finding masked; overlapping findings merge into one masked span.
  *  Digits stay (prompts are for reading); only detected spans change. Never returns raw finding text. */
 export function maskText(text: string, findings: Finding[]): string {

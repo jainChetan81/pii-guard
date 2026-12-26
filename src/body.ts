@@ -1,5 +1,5 @@
 // Scan text and report media coverage without changing the request.
-import { preview } from "./preview.ts";
+import { preview, previews } from "./preview.ts";
 import type { Detector, Finding } from "./detector.ts";
 
 const ROLES = new Set(["user", "assistant", "system", "developer", "tool", "model", "function"]);
@@ -76,7 +76,8 @@ export function scanBody(body: unknown, detector: Detector, onImage?: (image: Im
     if (typeof node === "string") {
       result.chars += node.length;
       const raw = detector.scan(node, scanContext);
-      const found: BodyFinding[] = raw.map(f => ({ ...preview(node, f, raw), ...f, source: `${ctx.role}/${ctx.type}`, path, ...(edit && ctx.ro && { readonly: true as const }) }));
+      const masked = previews(node, raw);
+      const found: BodyFinding[] = raw.map((f, i) => ({ ...masked[i], ...f, source: `${ctx.role}/${ctx.type}`, path, ...(edit && ctx.ro && { readonly: true as const }) }));
       result.findings.push(...found);
       return edit && !ctx.ro && found.length ? edit(node, found) : node;
     }
