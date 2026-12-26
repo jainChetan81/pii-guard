@@ -1,7 +1,8 @@
 // Core detector: own-list exact match first, then rule patterns.
 // No runtime deps; runs as .ts in Bun and Node >= 22.18 with type stripping.
 // Node builds without TypeScript (Debian /usr/bin/node) load `bun run build` output, dist/index.js.
-import { createHash, createHmac, hash as hashOnce, randomBytes } from "node:crypto";
+import * as nodeCrypto from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { RULES, KEYWORD_WINDOW, type Rule } from "./rules.ts";
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -83,7 +84,10 @@ export function createDetector({ known = [], salt = randomBytes(16), rules = RUL
   const MAX_CACHE_ENTRIES = 20_000, LONG_CHARS = 256, MIN_CACHED_CHARS = 32;
   const digest = (t: string, c = "") => createHash("sha256").update(t).update("\0").update(c).digest("base64");
   // Same bytes as digest(); the one-shot call skips the Hash object, which is most of the cost for a short string.
-  const shortDigest = (t: string, c = "") => hashOnce("sha256", `${t}\0${c}`, "base64");
+  // crypto.hash is missing before Node 20.12 and 21.7. A named import would stop the module load there, so read it
+  // from the namespace and keep digest() as the fallback.
+  const hashOnce: typeof nodeCrypto.hash | undefined = nodeCrypto.hash;
+  const shortDigest = hashOnce ? (t: string, c = "") => hashOnce("sha256", `${t}\0${c}`, "base64") : digest;
 
   const byValue = new Map<string, KnownItem>();
   for (const k of known) {
@@ -98,9 +102,10 @@ export function createDetector({ known = [], salt = randomBytes(16), rules = RUL
 
   function scan(text: string, context?: string): Finding[] {
     if (typeof text !== "string" || !text.length) return [];
-    const cache = text.length >= LONG_CHARS ? scanCache : text.length >= MIN_CACHED_CHARS ? shortCache : undefined;
-    const cacheKey = cache === scanCache ? digest(text, context) : cache ? shortDigest(text, context) : undefined;
-    if (cache && cacheKey !== undefined) {
+    let cache: Map<string, Finding[]> | undefined, cacheKey = "";
+    if (text.length >= LONG_CHARS) { cache = scanCache; cacheKey = digest(text, context); }
+    else if (text.length >= MIN_CACHED_CHARS) { cache = shortCache; cacheKey = shortDigest(text, context); }
+    if (cache) {
       const cached = cache.get(cacheKey);
       if (cached) {
         cache.delete(cacheKey);
@@ -134,7 +139,7 @@ export function createDetector({ known = [], salt = randomBytes(16), rules = RUL
       }
     }
     const findings = dedupe(out);
-    if (cache && cacheKey !== undefined) {
+    if (cache) {
       if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
       cache.set(cacheKey, findings.map(f => ({ ...f })));
     }
