@@ -115,8 +115,8 @@ export function createDetector({ known = [], salt = randomBytes(16), rules = RUL
     }
     const out: Finding[] = [];
     if (knownRe) {
-      for (const m of text.matchAll(knownRe)) {
-        if (!m.groups || m.index === undefined) continue;
+      for (let m, at = 0; (m = nextMatch(knownRe, text, at)); at = nextIndex(knownRe, text, m)) {
+        if (!m.groups) continue;
         const key = Object.keys(m.groups).find((g) => m.groups![g] !== undefined);
         if (!key) continue;
         const i = +key.slice(1);
@@ -126,9 +126,8 @@ export function createDetector({ known = [], salt = randomBytes(16), rules = RUL
       }
     }
     for (const r of rules) {
-      r.re.lastIndex = 0;
-      for (const m of text.matchAll(r.re)) {
-        if (m.index === undefined) continue;
+      // `at` lives outside the regex, so a rule check that scans again cannot move this loop.
+      for (let m, at = 0; (m = nextMatch(r.re, text, at)); at = nextIndex(r.re, text, m)) {
         const v = m[0];
         if (r.check && !r.check(v)) continue;
         if (r.keyword) {
@@ -157,6 +156,22 @@ export function createDetector({ known = [], salt = randomBytes(16), rules = RUL
   }
 
   return { scan, redact, placeholder, hash, knownCount: entries.length };
+}
+
+// text.matchAll(re) clones the regex on every call. With 217 known values the clone alone costs more than
+// the scan of a short string, and scanBody scans every object key and short field. These two helpers walk
+// the matches of the regex itself and return what matchAll returns.
+function nextMatch(re: RegExp, text: string, at: number): RegExpExecArray | null {
+  if (!re.global) throw TypeError("Rule patterns need the g flag"); // matchAll also throws a TypeError here
+  re.lastIndex = at;
+  return re.exec(text);
+}
+
+// Where the next search starts. An empty match moves one character on, as matchAll does, so the loop ends.
+function nextIndex(re: RegExp, text: string, m: RegExpExecArray): number {
+  const end = m.index + m[0].length;
+  if (m[0] !== "") return end;
+  return end + (/[uv]/.test(re.flags) && (text.codePointAt(end) ?? 0) > 0xffff ? 2 : 1);
 }
 
 function dedupe(findings: Finding[]): Finding[] {
