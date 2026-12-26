@@ -138,3 +138,43 @@ describe("scanBody", () => {
     expect(scanBody(unrelated, detector).findings).toEqual([]);
   });
 });
+
+// The scan loop walks each regex itself (no matchAll clone per call). These cases pin the matchAll behaviour it must keep.
+describe("scan loop", () => {
+  const rule = (re: RegExp, check?: (v: string) => boolean) => ({ id: "custom", kind: "pii" as const, re, keyword: null, check });
+  const starts = (text: string, re: RegExp) => [...text.matchAll(re)].map(m => [m.index, m.index + m[0].length]);
+
+  test("finds the same matches as matchAll, also for empty matches and astral characters", () => {
+    const text = "ab 12 \u{1F600}\u{1F600} cd 345 \u{1F600}";
+    for (const re of [/\d*/g, /\d*/gu, /(?:)/gu, /\d+/g, /\d+/gy, /[a-z]?/giu, /\u{1F600}/gu]) {
+      const found = createDetector({ rules: [rule(re)] }).scan(text).map(f => [f.start, f.end]);
+      // scan() drops a pattern finding that ends inside an earlier one; empty matches at a covered end are among them.
+      const expected = starts(text, re).filter(([, end], i, all) => all.slice(0, i).every(([, before]) => end! > before!));
+      expect(found).toEqual(expected);
+    }
+  });
+
+  test("starts at the beginning when the shared regex was left mid-text", () => {
+    const re = /\d{3}/g;
+    re.lastIndex = 5;
+    const d = createDetector({ rules: [rule(re), rule(re)] });
+    expect(d.scan("123 456").map(f => f.start)).toEqual([0, 4]);
+    expect(d.scan("789").map(f => f.start)).toEqual([0]);
+  });
+
+  test("a rule check that scans again does not move the outer loop", () => {
+    const re = /\d{3}/g;
+    const inner = createDetector({ rules: [rule(re)] });
+    const outer = createDetector({ rules: [rule(re, v => inner.scan(`${v} ${v}`).length === 2)] });
+    expect(outer.scan("111 222 333").map(f => f.start)).toEqual([0, 4, 8]);
+  });
+
+  test("a pattern without the g flag is an error, as with matchAll", () => {
+    expect(() => createDetector({ rules: [rule(/\d+/)] }).scan("12")).toThrow(TypeError);
+  });
+
+  test("known values match in order with no gaps", () => {
+    const d = createDetector({ known: [{ name: "a", value: "alpha-value-1" }, { name: "b", value: "beta-value-22" }] });
+    expect(d.scan("beta-value-22alpha-value-1 alpha-value-1").map(f => [f.name, f.start])).toEqual([["b", 0], ["a", 13], ["a", 27]]);
+  });
+});
