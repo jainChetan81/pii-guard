@@ -1,5 +1,5 @@
 // Scan text and report media coverage without changing the request.
-import { preview, previews } from "./preview.ts";
+import { previews } from "./preview.ts";
 import type { Detector, Finding } from "./detector.ts";
 
 const ROLES = new Set(["user", "assistant", "system", "developer", "tool", "model", "function"]);
@@ -157,7 +157,7 @@ export function scanBody(body: unknown, detector: Detector, onImage?: (image: Im
     }
     const fields = Object.entries(node);
     for (const [index, [key, value]] of fields.entries()) {
-      { const raw = detector.scan(key); for (const f of raw) result.findings.push({ ...preview(key, f, raw), ...f, source: `${next.role}/${next.type}`, path: `${path}[key:${index}]`, ...(edit && { readonly: true as const }) }); }
+      { const raw = detector.scan(key), masked = previews(key, raw); for (const [i, f] of raw.entries()) result.findings.push({ ...masked[i], ...f, source: `${next.role}/${next.type}`, path: `${path}[key:${index}]`, ...(edit && { readonly: true as const }) }); }
       if (skip.has(key)) continue;
       if ((key === "signature" && node.type === "thinking") || (key === "data" && node.type === "redacted_thinking") || (key === "encrypted_content" && node.type === "reasoning")) {
         result.unscanned.opaque++;

@@ -44,7 +44,9 @@ export function preview(text: string, f: Finding, all: Finding[]): { preview: st
 }
 
 /** preview() for every finding of one text, in the order given. Same output as calling preview() with all findings,
- *  but each call sees only the findings that can touch its window, so a text with n findings costs about n log n, not n squared. */
+ *  but each call sees only the findings that can touch its window, so a text with n findings costs about n log n, not n squared.
+ *  One long finding that covers many later ones keeps the search start at its index; those calls then walk the findings
+ *  between it and the window (a cheap end check each), so that shape is still more than linear. */
 export function previews(text: string, findings: Finding[]): { preview: string; context: string }[] {
   if (findings.length < 8) return findings.map(f => preview(text, f, findings));
   // The same stable order that maskSpan sorts into. maxEnd[i] is the largest end in sorted[0..i], so it never falls.
@@ -59,8 +61,14 @@ export function previews(text: string, findings: Finding[]): { preview: string; 
   };
   return findings.map(f => {
     const from = Math.max(0, f.start - CONTEXT), to = Math.min(text.length, f.end + CONTEXT);
-    // Every finding with end > from and start < to is in this slice; preview() ignores the rest by itself.
-    return preview(text, f, sorted.slice(first(i => maxEnd[i]! > from), first(i => sorted[i]!.start >= to))); // SAFETY: first() probes indexes below sorted.length only
+    // Every finding with end > from and start < to is between these two indexes. preview() ignores a finding that
+    // ends at or before `from`, so those are dropped here and never reach its filter and sorts.
+    const near: Finding[] = [];
+    for (let i = first(i => maxEnd[i]! > from), stop = first(i => sorted[i]!.start >= to); i < stop; i++) { // SAFETY: first() probes indexes below sorted.length only
+      const o = sorted[i]!; // SAFETY: i < stop <= sorted.length
+      if (o.end > from) near.push(o);
+    }
+    return preview(text, f, near);
   });
 }
 
