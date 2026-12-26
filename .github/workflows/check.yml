@@ -1,5 +1,16 @@
 name: check
-on: [push, pull_request]
+# A pull request runs once: branch pushes do not start a second run for the same commit.
+# Changes that touch only Markdown or docs/ start no run; no test reads those files.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**/*.md", "docs/**"]
+# A newer commit on the same pull request cancels the older run. Runs on main always finish.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     runs-on: ubuntu-latest
