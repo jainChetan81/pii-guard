@@ -1,7 +1,7 @@
 // Core detector: own-list exact match first, then rule patterns.
 // No runtime deps; runs as .ts in Bun and Node >= 22.18 with type stripping.
 // Node builds without TypeScript (Debian /usr/bin/node) load `bun run build` output, dist/index.js.
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, hash as hashOnce, randomBytes } from "node:crypto";
 import { RULES, KEYWORD_WINDOW, type Rule } from "./rules.ts";
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -77,8 +77,13 @@ export function createDetector({ known = [], salt = randomBytes(16), rules = RUL
   const hash = (v: string) => createHmac("sha256", salt).update(v).digest("hex").slice(0, 12);
   // Keyed by a digest so the cache never holds request text; only findings (offsets and hashes) are kept.
   const scanCache = new Map<string, Finding[]>();
-  const MAX_CACHE_ENTRIES = 20_000;
+  // Short strings (most chat messages, tool arguments and schema descriptions) have their own map, so they
+  // never push a long text out of scanCache. Below MIN_CACHED_CHARS the digest costs about as much as the scan.
+  const shortCache = new Map<string, Finding[]>();
+  const MAX_CACHE_ENTRIES = 20_000, LONG_CHARS = 256, MIN_CACHED_CHARS = 32;
   const digest = (t: string, c = "") => createHash("sha256").update(t).update("\0").update(c).digest("base64");
+  // Same bytes as digest(); the one-shot call skips the Hash object, which is most of the cost for a short string.
+  const shortDigest = (t: string, c = "") => hashOnce("sha256", `${t}\0${c}`, "base64");
 
   const byValue = new Map<string, KnownItem>();
   for (const k of known) {
@@ -93,12 +98,13 @@ export function createDetector({ known = [], salt = randomBytes(16), rules = RUL
 
   function scan(text: string, context?: string): Finding[] {
     if (typeof text !== "string" || !text.length) return [];
-    const cacheKey = text.length >= 256 ? digest(text, context) : undefined;
-    if (cacheKey !== undefined) {
-      const cached = scanCache.get(cacheKey);
+    const cache = text.length >= LONG_CHARS ? scanCache : text.length >= MIN_CACHED_CHARS ? shortCache : undefined;
+    const cacheKey = cache === scanCache ? digest(text, context) : cache ? shortDigest(text, context) : undefined;
+    if (cache && cacheKey !== undefined) {
+      const cached = cache.get(cacheKey);
       if (cached) {
-        scanCache.delete(cacheKey);
-        scanCache.set(cacheKey, cached);
+        cache.delete(cacheKey);
+        cache.set(cacheKey, cached);
         return cached.map(f => ({ ...f }));
       }
     }
@@ -128,9 +134,9 @@ export function createDetector({ known = [], salt = randomBytes(16), rules = RUL
       }
     }
     const findings = dedupe(out);
-    if (cacheKey !== undefined) {
-      if (scanCache.size >= MAX_CACHE_ENTRIES) scanCache.delete(scanCache.keys().next().value!);
-      scanCache.set(cacheKey, findings.map(f => ({ ...f })));
+    if (cache && cacheKey !== undefined) {
+      if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
+      cache.set(cacheKey, findings.map(f => ({ ...f })));
     }
     return findings;
   }
