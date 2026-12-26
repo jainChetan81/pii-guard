@@ -7,9 +7,10 @@ on:
     paths-ignore: ["**/*.md", "docs/**"]
   pull_request:
     paths-ignore: ["**/*.md", "docs/**"]
-# A newer commit on the same pull request cancels the older run. Runs on main always finish.
+# A newer commit on the same pull request cancels the older run. Each push to main has its own group:
+# a shared group keeps only one waiting run, so a fast series of merges would leave commits unchecked.
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
+  group: check-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
