@@ -110,6 +110,34 @@ test("scan cache keeps context in its key", () => {
   expect(detector.scan(text, "unrelated")).toEqual([]);
 });
 
+// Strings of 32 to 255 chars use a second cache. Results must not depend on which cache, or no cache, served them.
+test("short scan results are cached without sharing mutable findings", () => {
+  const detector = createDetector({ known: [{ name: "secret", value: "cache-secret" }], rules: [] });
+  for (const pad of [0, 19, 20, 100, 243, 244]) {
+    const text = `${"x".repeat(pad)} cache-secret`;
+    const first = detector.scan(text);
+    const expected = [{ ...first[0]!, start: pad + 1, end: pad + 13, name: "secret" }];
+    expect(first).toEqual(expected);
+    first[0]!.hash = "changed";
+    first.push({ ...first[0]! });
+    expect(detector.scan(text)).toEqual(expected);
+    expect(detector.scan(text)).toEqual(expected);
+  }
+});
+
+test("short scan cache keeps context in its key and separates text from context", () => {
+  const detector = createDetector();
+  const text = `${"x".repeat(40)} ${AADHAAR}`;
+  expect(detector.scan(text, "unrelated")).toEqual([]);
+  expect(detector.scan(text, "Aadhaar").map(f => f.rule)).toEqual(["aadhaar"]);
+  expect(detector.scan(text, "unrelated")).toEqual([]);
+  expect(detector.scan(text)).toEqual([]);
+  // The same characters split differently between text and context are different scans.
+  expect(detector.scan(`${text} Aadhaar`, "").map(f => f.rule)).toEqual(["aadhaar"]);
+  expect(detector.scan(text, " Aadhaar").map(f => f.rule)).toEqual(["aadhaar"]);
+  expect(detector.scan(`${"y".repeat(40)} aadhaar`, AADHAAR)).toEqual([]);
+});
+
 describe("scanBody", () => {
   const d = createDetector({ known: [{ name: "pan", value: "ABCPE1234F" }] });
   test("Anthropic tool_result source and skipped blobs", () => {
